@@ -166,7 +166,7 @@ first refresh has completed):
 - `nodes[]`: `node_id`, `hostname`, `domain`, `lastseen`, `source`
 
 Node ids and domains are the original source values (gateways omitted, no contact,
-coordinates or addresses). A node appears once, under the source it was merged from.
+coordinates or addresses). A node appears once; if several sources deliver it, under the smallest source id.
 A failed source has `ok=false`, keeps `last_success` and `data_timestamp` of its last good
 fetch and contributes no nodes. Sources are sorted by `id`, nodes by `node_id`.
 Source status is saved in the federation state cache and survives restarts.

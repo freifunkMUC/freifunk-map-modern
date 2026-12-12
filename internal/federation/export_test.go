@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/freifunkMUC/freifunk-map-modern/internal/config"
 )
@@ -169,5 +170,31 @@ func TestExportMultiSourceIDsAndDedupe(t *testing.T) {
 	}
 	if len(doc.Nodes) != 3 || doc.Nodes[0].NodeID != "w" || doc.Nodes[1].NodeID != "y" || doc.Nodes[2].NodeID != "z" {
 		t.Errorf("nodes not sorted/complete: %+v", doc.Nodes)
+	}
+}
+
+func TestExportAttributionDeterministic(t *testing.T) {
+	for _, slowFirst := range []bool{true, false} {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if (r.URL.Path == "/a.json") == slowFirst {
+				time.Sleep(60 * time.Millisecond)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			host := "from-" + strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".json")
+			_, _ = w.Write([]byte(`{"timestamp":"2026-01-01T00:00:00Z","nodes":[{"node_id":"shared","hostname":"` + host + `"}]}`))
+		})
+		fs := newTestStore(t, h, []CommunitySource{
+			{CommunityKey: "b", DataURL: "https://x.example/b.json", DataType: "meshviewer"},
+			{CommunityKey: "a", DataURL: "https://x.example/a.json", DataType: "meshviewer"}})
+		if err := fs.RefreshAllSources(); err != nil {
+			t.Fatal(err)
+		}
+		doc := decodeExport(t, fs)
+		if len(doc.Nodes) != 1 || doc.Nodes[0].Source != "a" || doc.Nodes[0].Hostname != "from-a" {
+			t.Fatalf("slowFirst=%v: %+v", slowFirst, doc.Nodes)
+		}
+		if doc.Sources[0].Nodes != 1 || doc.Sources[1].Nodes != 0 {
+			t.Errorf("counts: %+v", doc.Sources)
+		}
 	}
 }

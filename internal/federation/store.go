@@ -420,7 +420,8 @@ func (fs *Store) RefreshAllSources() error {
 		}
 	}
 	fs.fedMu.RUnlock()
-	var exportNodes []ExportNode
+	// Export attribution is deterministic: the smallest source id wins.
+	exportBest := make(map[string]ExportNode)
 
 	successCount := 0
 	failCount := 0
@@ -487,10 +488,10 @@ func (fs *Store) RefreshAllSources() error {
 				continue
 			}
 			// Capture the original (pre-merge) record for the export.
-			var exp *ExportNode
-			if !bool(r.data.Nodes[i].IsGateway) && !seenNodes[nid] {
-				e := exportNodeFrom(r.data.Nodes[i], sid)
-				exp = &e
+			if !bool(r.data.Nodes[i].IsGateway) {
+				if cur, ok := exportBest[nid]; !ok || sid < cur.Source {
+					exportBest[nid] = exportNodeFrom(r.data.Nodes[i], sid)
+				}
 			}
 			if r.data.Nodes[i].Domain == "" {
 				r.data.Nodes[i].Domain = r.communityKey
@@ -506,10 +507,6 @@ func (fs *Store) RefreshAllSources() error {
 					nodeCommMap[nid] = store.AppendUnique(nodeCommMap[nid], ck)
 				}
 				merged.Nodes = append(merged.Nodes, r.data.Nodes[i])
-				if exp != nil {
-					exportNodes = append(exportNodes, *exp)
-					st.Nodes++
-				}
 			}
 		}
 		newStatus[sid] = st
@@ -554,6 +551,13 @@ func (fs *Store) RefreshAllSources() error {
 	}
 	snap.Stats.Communities = communityStats
 
+	exportNodes := make([]ExportNode, 0, len(exportBest))
+	for _, e := range exportBest {
+		exportNodes = append(exportNodes, e)
+		st := newStatus[e.Source]
+		st.Nodes++
+		newStatus[e.Source] = st
+	}
 	names := make(map[string]string, len(communities))
 	for _, c := range communities {
 		names[c.Key] = c.Name

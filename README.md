@@ -150,6 +150,26 @@ See `config.federation.json` for a ready-to-use federation config.
 | `GET /api/events` | SSE stream for real-time updates |
 | `GET /api/communities` | Discovered communities (federation mode) |
 | `GET /api/metrics/{id}` | Grafana time-series data for a node |
+| `GET /api/federation/export` | Machine-readable health and node list per source (federation mode) |
+
+### Federation export (format version 1)
+
+In federation mode, `GET /api/federation/export` returns JSON built once per refresh
+(gzip if accepted, `Cache-Control: no-store`; 404 in single-community mode, 503 until the
+first refresh has completed):
+
+- `version` (1), `generated_at` (end of the last refresh round, RFC 3339 UTC)
+- `sources[]`: `id` (community key, or `key-<8 hex sha256(data URL)>` if a community has
+  several sources), `community`, `keys`, `name`, `data_type`, `ok`, `last_attempt`,
+  `last_success`, `data_timestamp` (timestamp inside the fetched document, `null` if
+  unknown), `nodes`, `error` (`timeout|connect|status_<code>|parse|too_large|other`)
+- `nodes[]`: `node_id`, `hostname`, `domain`, `lastseen`, `source`
+
+Node ids and domains are the original source values (gateways omitted, no contact,
+coordinates or addresses). A node appears once, under the source it was merged from.
+A failed source has `ok=false`, keeps `last_success` and `data_timestamp` of its last good
+fetch and contributes no nodes. Sources are sorted by `id`, nodes by `node_id`.
+Source status is saved in the federation state cache and survives restarts.
 
 ## Data Source Compatibility
 

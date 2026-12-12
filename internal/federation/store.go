@@ -2,7 +2,10 @@ package federation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -28,6 +31,10 @@ type Store struct {
 	sources      []CommunitySource
 	grafanaCache GrafanaCache
 	nodeCommMap  map[string][]string
+	status       map[string]sourceStatus // per source id
+	exportPlain  []byte                  // pre-encoded export of the last refresh
+	exportGzip   []byte
+	exportETag   string
 	fedMu        sync.RWMutex
 }
 
@@ -37,16 +44,18 @@ func NewStore(cfg *config.Config) *Store {
 		client:       httpclient.New(30*time.Second, nil),
 		grafanaCache: make(GrafanaCache),
 		nodeCommMap:  make(map[string][]string),
+		status:       make(map[string]sourceStatus),
 	}
 }
 
 // stateCache is the on-disk format for fast startup.
 type stateCache struct {
-	Communities []Community         `json:"communities"`
-	Sources     []CommunitySource   `json:"sources"`
-	NodeCommMap map[string][]string `json:"node_comm_map"`
-	Snapshot    *snapshotCache      `json:"snapshot"`
-	SavedAt     string              `json:"saved_at"`
+	Communities []Community             `json:"communities"`
+	Sources     []CommunitySource       `json:"sources"`
+	NodeCommMap map[string][]string     `json:"node_comm_map"`
+	Snapshot    *snapshotCache          `json:"snapshot"`
+	Status      map[string]sourceStatus `json:"source_status,omitempty"`
+	SavedAt     string                  `json:"saved_at"`
 }
 
 type snapshotCache struct {
@@ -77,6 +86,9 @@ func (fs *Store) RestoreState() bool {
 	fs.communities = cache.Communities
 	fs.sources = cache.Sources
 	fs.nodeCommMap = cache.NodeCommMap
+	if cache.Status != nil {
+		fs.status = cache.Status
+	}
 	// Grafana cache is loaded separately by its own file
 	fs.grafanaCache = LoadGrafanaCache()
 	fs.fedMu.Unlock()
@@ -129,6 +141,7 @@ func (fs *Store) SaveState() {
 	communities := fs.communities
 	sources := fs.sources
 	nodeCommMap := fs.nodeCommMap
+	status := fs.status
 	fs.fedMu.RUnlock()
 
 	snap := fs.GetSnapshot()
@@ -189,6 +202,7 @@ func (fs *Store) SaveState() {
 		Communities: communities,
 		Sources:     sources,
 		NodeCommMap: nodeCommMap,
+		Status:      status,
 		Snapshot:    &snapshotCache{Nodes: rawNodes, Links: rawLinks},
 		SavedAt:     time.Now().UTC().Format(time.RFC3339),
 	}
@@ -361,6 +375,7 @@ func (fs *Store) RefreshAllSources() error {
 		source       CommunitySource
 		data         *store.MeshviewerData
 		err          error
+		at           time.Time
 	}
 
 	ch := make(chan fetchResult, len(sources))
@@ -380,6 +395,7 @@ func (fs *Store) RefreshAllSources() error {
 				source:       src,
 				data:         data,
 				err:          err,
+				at:           time.Now().UTC(),
 			}
 		}(src)
 	}
@@ -397,15 +413,46 @@ func (fs *Store) RefreshAllSources() error {
 	seenNodes := make(map[string]bool)
 	seenLinks := make(map[string]bool)
 
+	// Status and exported nodes are collected per refresh and swapped in below.
+	fs.fedMu.RLock()
+	newStatus := make(map[string]sourceStatus, len(sources))
+	for _, src := range sources {
+		id := SourceID(src, sources)
+		if st, ok := fs.status[id]; ok {
+			newStatus[id] = st
+		}
+	}
+	fs.fedMu.RUnlock()
+	// Export attribution is deterministic: the smallest source id wins.
+	exportBest := make(map[string]ExportNode)
+
 	successCount := 0
 	failCount := 0
 	for r := range ch {
+		sid := SourceID(r.source, sources)
+		st := newStatus[sid]
+		st.LastAttempt = r.at
+		st.Nodes = 0
 		if r.err != nil {
 			failCount++
+			st.OK = false
+			st.Error = errorClass(r.err)
+			newStatus[sid] = st
 			continue
 		}
 		if r.data == nil {
+			st.OK = false
+			st.Error = errOther
+			newStatus[sid] = st
 			continue
+		}
+		st.OK = true
+		st.Error = ""
+		st.LastSuccess = r.at
+		if t, ok := parseDataTimestamp(r.data.Timestamp); ok {
+			st.DataTimestamp = t
+		} else {
+			st.DataTimestamp = time.Time{}
 		}
 
 		allComms := r.source.CommunityKeys
@@ -443,6 +490,12 @@ func (fs *Store) RefreshAllSources() error {
 			if nid == "" {
 				continue
 			}
+			// Capture the original (pre-merge) record for the export.
+			if !bool(r.data.Nodes[i].IsGateway) {
+				if cur, ok := exportBest[nid]; !ok || sid < cur.Source {
+					exportBest[nid] = exportNodeFrom(r.data.Nodes[i], sid)
+				}
+			}
 			if r.data.Nodes[i].Domain == "" {
 				r.data.Nodes[i].Domain = r.communityKey
 			}
@@ -459,6 +512,7 @@ func (fs *Store) RefreshAllSources() error {
 				merged.Nodes = append(merged.Nodes, r.data.Nodes[i])
 			}
 		}
+		newStatus[sid] = st
 
 		for i := range r.data.Links {
 			lk := r.data.Links[i].Source + ">" + r.data.Links[i].Target
@@ -500,8 +554,30 @@ func (fs *Store) RefreshAllSources() error {
 	}
 	snap.Stats.Communities = communityStats
 
+	exportNodes := make([]ExportNode, 0, len(exportBest))
+	for _, e := range exportBest {
+		exportNodes = append(exportNodes, e)
+		st := newStatus[e.Source]
+		st.Nodes++
+		newStatus[e.Source] = st
+	}
+	names := make(map[string]string, len(communities))
+	for _, c := range communities {
+		names[c.Key] = c.Name
+	}
+	plain, gz, encErr := buildExport(time.Now().UTC(), sources, names, newStatus, exportNodes)
+	if encErr != nil {
+		log.Printf("Federation export: %v", encErr)
+	}
+
 	fs.fedMu.Lock()
 	fs.nodeCommMap = nodeCommMap
+	fs.status = newStatus
+	if encErr == nil {
+		sum := sha256.Sum256(plain)
+		fs.exportPlain, fs.exportGzip = plain, gz
+		fs.exportETag = `"` + hex.EncodeToString(sum[:]) + `"`
+	}
 	fs.fedMu.Unlock()
 
 	fs.SetSnapshot(snap)
@@ -513,29 +589,44 @@ func (fs *Store) RefreshAllSources() error {
 }
 
 func (fs *Store) fetchSource(src CommunitySource) (*store.MeshviewerData, error) {
+	mv, err := fs.fetchSourceRaw(src)
+	if err != nil {
+		var fe *fetchError
+		if !errors.As(err, &fe) {
+			err = newFetchError(errParse, err)
+		}
+	}
+	return mv, err
+}
+
+func (fs *Store) fetchSourceRaw(src CommunitySource) (*store.MeshviewerData, error) {
 	if !urlcheck.IsSafeURL(src.DataURL) {
-		return nil, fmt.Errorf("blocked unsafe URL: %s", src.DataURL)
+		return nil, newFetchError(errOther, fmt.Errorf("blocked unsafe URL: %s", src.DataURL))
 	}
 	resp, err := fs.client.Get(src.DataURL)
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", src.DataURL, err)
+		return nil, newFetchError(classifyTransport(err), fmt.Errorf("GET %s: %w", src.DataURL, err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GET %s: status %d", src.DataURL, resp.StatusCode)
+		return nil, newFetchError(fmt.Sprintf("status_%d", resp.StatusCode),
+			fmt.Errorf("GET %s: status %d", src.DataURL, resp.StatusCode))
 	}
 
 	// Reject HTML responses (SPA meshviewers return index.html for all URLs)
 	ct := resp.Header.Get("Content-Type")
 	if strings.Contains(ct, "text/html") {
-		return nil, fmt.Errorf("GET %s: got HTML, not JSON", src.DataURL)
+		return nil, newFetchError(errParse, fmt.Errorf("GET %s: got HTML, not JSON", src.DataURL))
 	}
 
 	const maxBodySize = 20 * 1024 * 1024 // 20 MB
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize+1))
 	if err != nil {
-		return nil, err
+		return nil, newFetchError(classifyTransport(err), err)
+	}
+	if len(body) > maxBodySize {
+		return nil, newFetchError(errTooLarge, fmt.Errorf("GET %s: body exceeds %d bytes", src.DataURL, maxBodySize))
 	}
 
 	switch src.DataType {
@@ -585,7 +676,7 @@ func (fs *Store) fetchSource(src CommunitySource) (*store.MeshviewerData, error)
 		return mv, nil
 
 	default:
-		return nil, fmt.Errorf("unknown data type: %s", src.DataType)
+		return nil, newFetchError(errOther, fmt.Errorf("unknown data type: %s", src.DataType))
 	}
 }
 

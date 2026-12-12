@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,8 @@ import (
 // GzipHandler wraps an http.Handler with gzip compression.
 func GzipHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/events") {
+		// The export is served pre-gzipped by its own handler.
+		if strings.HasSuffix(r.URL.Path, "/events") || r.URL.Path == "/api/federation/export" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -63,6 +65,7 @@ func RegisterHandlers(mux *http.ServeMux, cfg *config.Config, s *store.Store, hu
 // RegisterFederationHandlers registers federation-specific routes.
 func RegisterFederationHandlers(mux *http.ServeMux, cfg *config.Config, fs *federation.Store) {
 	mux.HandleFunc("/api/communities", handleCommunities(fs))
+	mux.HandleFunc("/api/federation/export", handleFederationExport(fs))
 	mux.HandleFunc("/api/metrics/", handleNodeMetrics(cfg, fs))
 	mux.HandleFunc("/api/debug/communities", handleDebugCommunities(fs))
 }
@@ -538,4 +541,69 @@ func handleDebugCommunities(fs *federation.Store) http.HandlerFunc {
 type debugSource struct {
 	DataURL  string `json:"data_url"`
 	DataType string `json:"data_type"`
+}
+
+// handleFederationExport serves the pre-encoded export built at the last refresh.
+func handleFederationExport(fs *federation.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		plain, gz, etag, ok := fs.ExportJSON()
+		if !ok {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "export not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Set("ETag", etag)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		body := plain
+		if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			w.Header().Set("Content-Encoding", "gzip")
+			body = gz
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(body)
+		}
+	}
+}
+
+func acceptsGzip(h string) bool {
+	for _, part := range strings.Split(h, ",") {
+		fields := strings.Split(strings.TrimSpace(part), ";")
+		coding := strings.ToLower(strings.TrimSpace(fields[0]))
+		if coding != "gzip" && coding != "x-gzip" {
+			continue
+		}
+		for _, q := range fields[1:] {
+			q = strings.ToLower(strings.TrimSpace(q))
+			if v, ok := strings.CutPrefix(q, "q="); ok {
+				if f, err := strconv.ParseFloat(v, 64); err == nil && f == 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// etagMatches implements weak If-None-Match comparison.
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || (t != "" && t == etag) {
+			return true
+		}
+	}
+	return false
 }

@@ -2,6 +2,8 @@ package federation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +34,7 @@ type Store struct {
 	status       map[string]sourceStatus // per source id
 	exportPlain  []byte                  // pre-encoded export of the last refresh
 	exportGzip   []byte
+	exportETag   string
 	fedMu        sync.RWMutex
 }
 
@@ -571,7 +574,9 @@ func (fs *Store) RefreshAllSources() error {
 	fs.nodeCommMap = nodeCommMap
 	fs.status = newStatus
 	if encErr == nil {
+		sum := sha256.Sum256(plain)
 		fs.exportPlain, fs.exportGzip = plain, gz
+		fs.exportETag = `"` + hex.EncodeToString(sum[:]) + `"`
 	}
 	fs.fedMu.Unlock()
 
@@ -671,7 +676,7 @@ func (fs *Store) fetchSourceRaw(src CommunitySource) (*store.MeshviewerData, err
 		return mv, nil
 
 	default:
-		return nil, fmt.Errorf("unknown data type: %s", src.DataType)
+		return nil, newFetchError(errOther, fmt.Errorf("unknown data type: %s", src.DataType))
 	}
 }
 

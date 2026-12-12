@@ -184,11 +184,11 @@ func buildExport(generated time.Time, sources []CommunitySource, names map[strin
 }
 
 // ExportJSON returns the pre-encoded export of the last refresh round
-// (plain and gzipped). ok is false until a refresh has completed.
-func (fs *Store) ExportJSON() (plain, gz []byte, ok bool) {
+// (plain, gzipped, quoted sha256 ETag of the plain bytes). ok is false until a refresh has completed.
+func (fs *Store) ExportJSON() (plain, gz []byte, etag string, ok bool) {
 	fs.fedMu.RLock()
 	defer fs.fedMu.RUnlock()
-	return fs.exportPlain, fs.exportGzip, fs.exportPlain != nil
+	return fs.exportPlain, fs.exportGzip, fs.exportETag, fs.exportPlain != nil
 }
 
 func exportNodeFrom(n store.RawNode, source string) ExportNode {

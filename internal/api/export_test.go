@@ -79,3 +79,63 @@ func TestExportEndpoint(t *testing.T) {
 		t.Errorf("body: %s", b)
 	}
 }
+
+func TestAcceptsGzip(t *testing.T) {
+	for h, want := range map[string]bool{
+		"": false, "gzip": true, "x-gzip": true, "deflate, gzip;q=0.5": true, "GZIP": true,
+		"gzip;q=0": false, "gzip; q=0.0": false, "gzip;q=0.00": false, "br": false, "identity, gzip;q=0.001": true,
+	} {
+		if got := acceptsGzip(h); got != want {
+			t.Errorf("%q: got %v want %v", h, got, want)
+		}
+	}
+}
+
+func TestExportETag(t *testing.T) {
+	t.Chdir(t.TempDir())
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"timestamp":"2026-01-01T00:00:00Z","nodes":[{"node_id":"n"}]}`))
+	}))
+	defer src.Close()
+	u, _ := url.Parse(src.URL)
+	fs := federation.NewStore(&config.Config{})
+	fs.SetHTTPClient(&http.Client{Transport: rt{u}})
+	fs.SetSources([]federation.Community{{Key: "a"}},
+		[]federation.CommunitySource{{CommunityKey: "a", DataURL: "https://a.example/d.json", DataType: "meshviewer"}})
+	mux := http.NewServeMux()
+	RegisterFederationHandlers(mux, &config.Config{}, fs)
+	h := GzipHandler(mux)
+	if err := fs.RefreshAllSources(); err != nil {
+		t.Fatal(err)
+	}
+	get := func(inm, ae string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/federation/export", nil)
+		if inm != "" {
+			req.Header.Set("If-None-Match", inm)
+		}
+		if ae != "" {
+			req.Header.Set("Accept-Encoding", ae)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	etag := get("", "").Header().Get("ETag")
+	if len(etag) != 66 || etag[0] != '"' {
+		t.Fatalf("etag %q", etag)
+	}
+	if get("", "gzip").Header().Get("ETag") != etag {
+		t.Error("etag differs between variants")
+	}
+	for _, ae := range []string{"", "gzip"} {
+		for _, inm := range []string{etag, "W/" + etag, `"x", ` + etag, "*"} {
+			if rec := get(inm, ae); rec.Code != 304 || rec.Body.Len() != 0 {
+				t.Errorf("inm=%q ae=%q: %d", inm, ae, rec.Code)
+			}
+		}
+	}
+	if rec := get(`"other"`, ""); rec.Code != 200 {
+		t.Errorf("mismatch: %d", rec.Code)
+	}
+}

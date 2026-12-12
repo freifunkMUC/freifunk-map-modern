@@ -551,7 +551,7 @@ func handleFederationExport(fs *federation.Store) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		plain, gz, ok := fs.ExportJSON()
+		plain, gz, etag, ok := fs.ExportJSON()
 		if !ok {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "export not ready", http.StatusServiceUnavailable)
@@ -560,6 +560,11 @@ func handleFederationExport(fs *federation.Store) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Add("Vary", "Accept-Encoding")
+		w.Header().Set("ETag", etag)
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		body := plain
 		if acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			w.Header().Set("Content-Encoding", "gzip")
@@ -575,12 +580,28 @@ func handleFederationExport(fs *federation.Store) http.HandlerFunc {
 func acceptsGzip(h string) bool {
 	for _, part := range strings.Split(h, ",") {
 		fields := strings.Split(strings.TrimSpace(part), ";")
-		if strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
-			for _, q := range fields[1:] {
-				if strings.TrimSpace(q) == "q=0" {
+		coding := strings.ToLower(strings.TrimSpace(fields[0]))
+		if coding != "gzip" && coding != "x-gzip" {
+			continue
+		}
+		for _, q := range fields[1:] {
+			q = strings.ToLower(strings.TrimSpace(q))
+			if v, ok := strings.CutPrefix(q, "q="); ok {
+				if f, err := strconv.ParseFloat(v, 64); err == nil && f == 0 {
 					return false
 				}
 			}
+		}
+		return true
+	}
+	return false
+}
+
+// etagMatches implements weak If-None-Match comparison.
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || (t != "" && t == etag) {
 			return true
 		}
 	}

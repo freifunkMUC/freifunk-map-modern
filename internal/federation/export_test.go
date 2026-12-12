@@ -39,7 +39,7 @@ func newTestStore(t *testing.T, h http.Handler, sources []CommunitySource) *Stor
 
 func decodeExport(t *testing.T, fs *Store) exportDoc {
 	t.Helper()
-	plain, gz, ok := fs.ExportJSON()
+	plain, gz, _, ok := fs.ExportJSON()
 	if !ok || len(gz) == 0 {
 		t.Fatal("export not built")
 	}
@@ -83,7 +83,7 @@ func TestExportStatusTransitions(t *testing.T) {
 	if len(doc.Nodes) != 2 || doc.Nodes[0].NodeID != "dup" || doc.Nodes[1].NodeID != "n1" || doc.Nodes[1].Domain != "" {
 		t.Fatalf("nodes: %+v", doc.Nodes)
 	}
-	plain, _, _ := fs.ExportJSON()
+	plain, _, _, _ := fs.ExportJSON()
 	for _, bad := range []string{"secret@example.org", "gw1", "latitude", "owner"} {
 		if strings.Contains(string(plain), bad) {
 			t.Errorf("export leaks %q", bad)

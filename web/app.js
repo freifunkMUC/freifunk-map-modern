@@ -732,7 +732,7 @@
         html += `<li class="neighbour-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(nb.node_id ?? ''))})">
           <span class="node-status ${nb.is_online ? 'online' : 'offline'}" style="width:8px;height:8px"></span>
           <span>${esc(nb.hostname || nb.node_id)}</span>
-          <span style="color:var(--fg-muted);font-size:12px;margin-left:auto">${clients}${clients && (nb.link_type || tq || dist) ? ' · ' : ''}${nb.link_type || ''}${tq}${dist}</span>
+          <span style="color:var(--fg-muted);font-size:12px;margin-left:auto">${clients}${clients && (nb.link_type || tq || dist) ? ' · ' : ''}${esc(nb.link_type || '')}${tq}${dist}</span>
         </li>`;
       });
       html += `</ul>`;

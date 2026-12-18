@@ -439,7 +439,7 @@
       const hasPos = n.lat != null && n.lng != null;
       const age = Math.floor((now - new Date(n.firstseen).getTime()) / 86400000);
       const ageStr = age === 0 ? 'today' : age + 'd ago';
-      html += `<div class="node-list-item" onclick="window.FFMap.selectNode('${escAttr(n.node_id)}')" style="font-size:12px">
+      html += `<div class="node-list-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))})" style="font-size:12px">
         <span class="node-status online" style="width:8px;height:8px;flex-shrink:0"></span>
         ${hasPos ? '<span style="font-size:10px;flex-shrink:0">🌍</span>' : '<span style="width:14px;flex-shrink:0"></span>'}
         <span class="hostname">${esc(n.hostname)}</span>
@@ -676,12 +676,12 @@
     html += detailRow('Status', node.is_online ? '🟢 Online' : '🔴 Offline');
     if (node.model) html += detailRow('Model', node.model);
     if (node.firmware) html += detailRow('Firmware', `${node.fw_base || ''} ${node.firmware}`);
-    if (node.domain_name || node.domain) html += detailRowHTML('Domain', `<a href="#" onclick="window.FFMap.filterByDomain('${escAttr(node.domain)}');return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.domain_name || node.domain)}</a>`);
+    if (node.domain_name || node.domain) html += detailRowHTML('Domain', `<a href="#" onclick="window.FFMap.filterByDomain(${escAttr(JSON.stringify(node.domain ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.domain_name || node.domain)}</a>`);
     if (node.communities && node.communities.length > 0) {
-      const commLinks = node.communities.map(c => `<a href="#" onclick="window.FFMap.filterByCommunity('${escAttr(c)}');return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(c)}</a>`).join(', ');
+      const commLinks = node.communities.map(c => `<a href="#" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(c ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(c)}</a>`).join(', ');
       html += detailRowHTML('Community', commLinks);
     } else if (node.community) {
-      html += detailRowHTML('Community', `<a href="#" onclick="window.FFMap.filterByCommunity('${escAttr(node.community)}');return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.community)}</a>`);
+      html += detailRowHTML('Community', `<a href="#" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(node.community ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.community)}</a>`);
     }
     if (node.owner) html += detailRow('Owner', node.owner);
     html += detailRow('MAC', node.mac);
@@ -729,10 +729,10 @@
         const dist = nb.distance > 0 ? ` · ${formatDistance(nb.distance)}` : '';
         const tq = nb.tq > 0 ? ` · TQ ${(nb.tq * 100).toFixed(0)}%` : '';
         const clients = nb.clients > 0 ? `<span style="color:var(--fg-muted);font-size:12px" title="Clients on this node">👤 ${nb.clients}</span>` : '';
-        html += `<li class="neighbour-item" onclick="window.FFMap.selectNode('${escAttr(nb.node_id)}')">
+        html += `<li class="neighbour-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(nb.node_id ?? ''))})">
           <span class="node-status ${nb.is_online ? 'online' : 'offline'}" style="width:8px;height:8px"></span>
           <span>${esc(nb.hostname || nb.node_id)}</span>
-          <span style="color:var(--fg-muted);font-size:12px;margin-left:auto">${clients}${clients && (nb.link_type || tq || dist) ? ' · ' : ''}${nb.link_type || ''}${tq}${dist}</span>
+          <span style="color:var(--fg-muted);font-size:12px;margin-left:auto">${clients}${clients && (nb.link_type || tq || dist) ? ' · ' : ''}${esc(nb.link_type || '')}${tq}${dist}</span>
         </li>`;
       });
       html += `</ul>`;
@@ -1453,7 +1453,7 @@
         const cs = commStats[name] || { nodes: 0, online: 0, clients: 0 };
         const ratio = cs.online > 0 ? (cs.clients / cs.online).toFixed(1) : '0';
         const key = nameToKey[name] || '';
-        html += `<div style="padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="window.FFMap.filterByCommunity('${escAttr(key)}')">
+        html += `<div style="padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(key ?? ''))})">
           <div style="font-size:13px;color:var(--accent)">${esc(name)}</div>
           <div style="font-size:11px;color:var(--fg-muted)">${cs.online}/${cs.nodes} nodes · ${cs.clients} clients · <strong style="color:var(--fg)">${ratio}</strong> c/n</div>
         </div>`;
@@ -1472,7 +1472,7 @@
         html += `<div class="stat-card"><h3>${title} (${sorted.length})</h3>`;
         sorted.slice(0, limit).forEach(([k, v]) => {
           if (title === 'Domains') {
-            html += `<div class="stat-row" style="cursor:pointer" onclick="window.FFMap.filterByDomain('${escAttr(k)}')"><span class="label" style="color:var(--accent)">${esc(k)}</span><span class="value">${v}</span></div>`;
+            html += `<div class="stat-row" style="cursor:pointer" onclick="window.FFMap.filterByDomain(${escAttr(JSON.stringify(k ?? ''))})"><span class="label" style="color:var(--accent)">${esc(k)}</span><span class="value">${v}</span></div>`;
           } else {
             html += `<div class="stat-row"><span class="label">${esc(k)}</span><span class="value">${v}</span></div>`;
           }
@@ -1524,7 +1524,7 @@
       const linkCount = n.neighbours?.length || 0;
       const uptimeStr = (n.is_online && n.uptime && n.uptime !== '0001-01-01T00:00:00+0000') ? formatUptime(n.uptime) : '';
       const hasPos = (n.lat != null && n.lng != null);
-      html += `<div class="node-list-item" onclick="window.FFMap.selectNode('${escAttr(n.node_id)}')">
+      html += `<div class="node-list-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))})">
         <span class="node-status ${n.is_online ? 'online' : 'offline'}" style="width:8px;height:8px;flex-shrink:0"></span>
         ${hasPos ? '<span title="Has location" style="font-size:10px;flex-shrink:0">🌍</span>' : '<span style="width:14px;flex-shrink:0"></span>'}
         <span class="hostname">${esc(n.hostname)}</span>
@@ -1546,7 +1546,7 @@
       ).slice(0, 10);
       if (!matches.length) { results.classList.add('hidden'); return; }
       results.innerHTML = matches.map(n =>
-        `<div class="search-item" onclick="window.FFMap.selectNode('${escAttr(n.node_id)}');document.getElementById('search-results').classList.add('hidden')">
+        `<div class="search-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))});document.getElementById('search-results').classList.add('hidden')">
           <span class="node-status ${n.is_online ? 'online' : 'offline'}" style="width:8px;height:8px"></span>
           ${esc(n.hostname)}
         </div>`

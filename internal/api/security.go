@@ -18,7 +18,8 @@ func SecurityHeaders(cfg *config.Config, next http.Handler) http.Handler {
 		urls = append(urls, l.URL)
 	}
 	for _, u := range urls {
-		if strings.HasPrefix(u, "http://") {
+		// "//host" follows the page's scheme, which may be plain HTTP.
+		if strings.HasPrefix(strings.ToLower(u), "http://") || strings.HasPrefix(u, "//") {
 			images += " http:"
 			break
 		}

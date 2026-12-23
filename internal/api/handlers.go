@@ -357,7 +357,7 @@ func handleNodeMetrics(cfg *config.Config, fedStore *federation.Store) http.Hand
 			dsURL := fmt.Sprintf("%s/api/datasources/proxy/%d/query?db=%s&q=%s&epoch=s",
 				grafanaURL, dsID, url.QueryEscape(dbName), url.QueryEscape(influxQuery))
 
-			if !urlcheck.IsSafeURL(dsURL) {
+			if fedStore != nil && !urlcheck.IsSafeURL(dsURL) {
 				continue
 			}
 

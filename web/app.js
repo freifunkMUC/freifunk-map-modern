@@ -78,6 +78,7 @@
     // Header links
     const linksEl = document.getElementById('header-links');
     (config.links || []).forEach(l => {
+      if (!safeURL(l.href) && !/^mailto:/i.test(l.href)) return;
       const a = document.createElement('a');
       a.href = l.href;
       a.target = '_blank';

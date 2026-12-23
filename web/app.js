@@ -65,6 +65,8 @@
   let graphDrag = null;
   let graphAnimFrame = null;
 
+  let detailRequest = 0; // newest node selection, to drop outdated answers
+
   // URL filter params
   let urlFilters = { domain: '', status: '', model: '', community: '' };
   let communities = []; // federation mode
@@ -519,6 +521,7 @@
       markers[n.node_id] = marker;
       markerGroup.addLayer(marker);
     });
+    highlightMarker(selectedNodeId); // keep the selection across live reloads
     drawClientDots();
   }
 
@@ -597,34 +600,59 @@
   }
 
   // ────────────────────── Node Selection ──────────────────────
+  // Zooms and opens the panel with the data at hand, then loads the details.
   async function selectNode(nodeId) {
+    const request = ++detailRequest;
+    const node = nodeMap[nodeId] || { node_id: nodeId, hostname: nodeId };
     selectedNodeId = nodeId;
     window.location.hash = '#!' + nodeId;
 
-    // Reset previous selection
-    if (selectedMarker) {
-      const prev = nodeMap[selectedMarker.nodeId];
-      if (prev) {
-        const cls = getMarkerClass(prev);
-        const mc = MARKER_COLORS[cls] || MARKER_COLORS.online;
-        selectedMarker.setStyle({ color: mc.stroke, fillColor: mc.fill, weight: 2, fillOpacity: prev.is_online ? 0.6 : 0.5, opacity: prev.is_online ? 0.6 : 0.5 });
-        selectedMarker.setRadius(prev.is_gateway ? 7 : (prev.is_online ? 6 : 3));
-      }
+    resetSelectedMarker();
+    highlightMarker(nodeId);
+    // By position, not by marker: filtered-out nodes have none
+    if (node.lat != null && node.lng != null) {
+      leafletMap.setView([node.lat, node.lng], Math.max(leafletMap.getZoom(), 15));
     }
-    // Highlight new selection
-    if (markers[nodeId]) {
-      const m = markers[nodeId];
-      m.setStyle({ color: '#00e5ff', fillColor: '#00e5ff', weight: 4, fillOpacity: 1, opacity: 0.8 });
-      m.setRadius(10);
-      m.bringToFront();
-      selectedMarker = m;
-      leafletMap.setView(m.getLatLng(), Math.max(leafletMap.getZoom(), 15));
-    }
-
     renderNodeLinks(nodeId);
-    const detail = await fetchJSON('/api/nodes/' + nodeId);
-    renderNodeDetail(detail);
 
+    renderNodeSummary(node, 'Loading details…');
+    showDetailPanel();
+
+    // False once another node was clicked or the panel was closed
+    const isCurrent = () => request === detailRequest && selectedNodeId === nodeId;
+    try {
+      const detail = await fetchJSON('/api/nodes/' + nodeId);
+      if (!isCurrent()) return;
+      if (!detail.hostname) detail.hostname = nodeId;
+      renderNodeDetail(detail);
+    } catch (err) {
+      console.error('Node details failed:', err);
+      if (isCurrent()) renderNodeSummary(node, 'Could not load the details of this node. Click it again to retry.');
+    }
+  }
+
+  function highlightMarker(nodeId) {
+    const m = markers[nodeId];
+    if (!m) return;
+    m.setStyle({ color: '#00e5ff', fillColor: '#00e5ff', weight: 4, fillOpacity: 1, opacity: 0.8 });
+    m.setRadius(10);
+    m.bringToFront();
+    selectedMarker = m;
+  }
+
+  function resetSelectedMarker() {
+    if (!selectedMarker) return;
+    const prev = nodeMap[selectedMarker.nodeId];
+    if (prev) {
+      const cls = getMarkerClass(prev);
+      const mc = MARKER_COLORS[cls] || MARKER_COLORS.online;
+      selectedMarker.setStyle({ color: mc.stroke, fillColor: mc.fill, weight: 2, fillOpacity: prev.is_online ? 0.6 : 0.5, opacity: prev.is_online ? 0.6 : 0.5 });
+      selectedMarker.setRadius(prev.is_gateway ? 7 : (prev.is_online ? 6 : 3));
+    }
+    selectedMarker = null;
+  }
+
+  function showDetailPanel() {
     // Track which tab we came from so X can return there
     const activeTab = document.querySelector('.tab.active')?.dataset?.tab;
     if (activeTab && activeTab !== 'map-tab') {
@@ -634,6 +662,21 @@
     document.getElementById('node-detail').classList.remove('hidden');
     document.getElementById('new-nodes-list')?.style.setProperty('display', 'none');
     document.getElementById('search-box')?.style.setProperty('display', 'none');
+    const sidebar = document.querySelector('.sidebar-content');
+    if (sidebar) sidebar.scrollTop = 0; // the panel is at the top
+  }
+
+  // What the node list already knows, shown while the details are not there
+  function renderNodeSummary(node, message) {
+    document.getElementById('node-detail-content').innerHTML = `${nodeHeader(node)}
+      <p style="color:var(--fg-muted);font-size:13px">${esc(message)}</p>`;
+  }
+
+  function nodeHeader(node) {
+    return `<div class="node-header">
+      <span class="node-status ${node.is_online ? 'online' : 'offline'}"></span>
+      <h2>${esc(node.hostname)}</h2>
+    </div>`;
   }
 
   function renderNodeLinks(nodeId) {
@@ -647,6 +690,7 @@
         color: nb.is_online ? '#04C714' : '#F02311',
         weight: 2, opacity: 0.6,
         dashArray: nb.is_online ? null : '5,5',
+        interactive: false, // a line ends on each neighbour and would swallow its clicks
       }).addTo(linkLayer);
     });
   }
@@ -655,10 +699,7 @@
     const el = document.getElementById('node-detail-content');
     const devicePicUrl = getDevicePictureURL(node);
 
-    let html = `<div class="node-header">
-      <span class="node-status ${node.is_online ? 'online' : 'offline'}"></span>
-      <h2>${esc(node.hostname)}</h2>
-    </div>`;
+    let html = nodeHeader(node);
 
     if (devicePicUrl) {
       html += `<img class="device-image" src="${devicePicUrl}" onerror="this.style.display='none'" alt="${esc(node.model || '')}">`;
@@ -899,6 +940,8 @@
     ];
 
     for (const chart of charts) {
+      // Another node replaced the panel: do not write into its charts
+      if (chartsContainer && !chartsContainer.isConnected) return;
       const container = document.getElementById(chart.target);
       if (!container) continue;
       container.innerHTML = `<h4 style="margin:0 0 4px;font-size:13px;color:var(--fg-muted)">${chart.title}</h4><div style="color:var(--fg-muted);font-size:12px">Loading...</div>`;
@@ -1323,7 +1366,7 @@
         n.mem_usage = diff.mem_usage;
         if (wasOnline !== diff.is_online) needsMarkerUpdate = true;
         if (diff.node_id === selectedNodeId) {
-          const st = document.querySelector('.node-status');
+          const st = document.querySelector('#node-detail-content .node-status');
           if (st) st.className = `node-status ${diff.is_online ? 'online' : 'offline'}`;
         }
       });
@@ -1583,16 +1626,7 @@
       selectedNodeId = null;
       window.location.hash = '';
       linkLayer.clearLayers();
-      if (selectedMarker) {
-        const prev = nodeMap[selectedMarker.nodeId];
-        if (prev) {
-          const cls = getMarkerClass(prev);
-          const mc = MARKER_COLORS[cls] || MARKER_COLORS.online;
-          selectedMarker.setStyle({ color: mc.stroke, fillColor: mc.fill, weight: 2, fillOpacity: prev.is_online ? 0.6 : 0.5, opacity: prev.is_online ? 0.6 : 0.5 });
-          selectedMarker.setRadius(prev.is_gateway ? 7 : (prev.is_online ? 6 : 3));
-        }
-        selectedMarker = null;
-      }
+      resetSelectedMarker();
       // Return to previous tab (e.g. Nodes list) if we came from there
       if (previousTab && previousTab !== 'map-tab') {
         activateTab(previousTab);
@@ -1623,7 +1657,8 @@
     if (hash === '#graph') { activateTab('graph-tab'); return; }
     if (hash && hash.startsWith('#!')) {
       const nodeId = hash.slice(2);
-      if (nodeId && nodeMap[nodeId]) selectNode(nodeId);
+      // selectNode sets the hash itself; do not select a second time
+      if (nodeId && nodeId !== selectedNodeId && nodeMap[nodeId]) selectNode(nodeId);
     }
   }
 

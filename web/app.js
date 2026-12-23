@@ -549,7 +549,7 @@
 
       const p = leafletMap.latLngToContainerPoint([n.lat, n.lng]);
       // Deterministic start angle based on node_id
-      const startAngle = (parseInt((n.node_id || '00').substr(-2), 16) / 255) * 2 * Math.PI;
+      const startAngle = (parseInt((n.node_id || '00').slice(-2), 16) / 255) * 2 * Math.PI;
 
       const w24 = n.clients_wifi24 || 0;
       const w5 = n.clients_wifi5 || 0;

@@ -201,7 +201,7 @@ In federation mode, it also handles communities with:
 │   ├── index.html                   # Single-page app shell
 │   ├── app.js                       # Frontend application
 │   ├── app.css                      # Styles
-│   └── vendor/                      # Bundled Leaflet, uPlot, MarkerCluster
+│   └── vendor/                      # Bundled Leaflet and uPlot
 ├── config.example.json              # Single-community example config
 ├── config.federation.json           # Federation mode config
 ├── Dockerfile                       # Multi-stage Docker build

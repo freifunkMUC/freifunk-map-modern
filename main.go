@@ -92,7 +92,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:         cfg.Listen,
-		Handler:      api.GzipHandler(mux),
+		Handler:      api.SecurityHeaders(cfg, api.GzipHandler(mux)),
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

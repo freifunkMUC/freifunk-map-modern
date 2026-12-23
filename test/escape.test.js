@@ -72,3 +72,19 @@ test('community links must be http(s) and are escaped', async () => {
     assert.ok(!html.includes('example/"x'));
   }
 });
+
+test('device picture names are lower-case with hyphens', async () => {
+  const cases = [
+    [{ model: 'AVM FRITZ!Box 4040' }, 'avm-fritz-box-4040'],
+    [{ model: 'AVM FRITZ!Box 3370 Rev. 2 (Micron NAND)' }, 'avm-fritz-box-3370-rev.-2-micron-nand'],
+    [{ model: ' Ubiquiti UniFi - AP Outdoor+ ' }, 'ubiquiti-unifi-ap-outdoor'],
+    [{ model: 'ignored', image_name: 'gl.inet-gl-ar150' }, 'gl.inet-gl-ar150'],
+    [{ model: '../A/b?c#d%"<' }, 'a-b-c-d'],
+  ];
+  for (const [fields, name] of cases) {
+    const html = await renderDetail({ ...node, ...fields }, { devicePictureURL: 'https://pics.example/{MODEL}.svg' }, []);
+    assert.ok(html.includes(`src="https://pics.example/${name}.svg"`), `${name}: ${html}`);
+  }
+  const html = await renderDetail({ ...node, model: '+()' }, { devicePictureURL: 'https://pics.example/{MODEL}.svg' }, []);
+  assert.ok(!html.includes('device-image'), html);
+});

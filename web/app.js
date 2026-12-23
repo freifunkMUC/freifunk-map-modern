@@ -912,16 +912,12 @@
     return null;
   }
 
+  // File names in the device-pictures collection are lower-case with hyphens (dots are kept).
   function getDevicePictureURL(node) {
     if (!config.devicePictureURL) return null;
-    if (node.image_name) {
-      return config.devicePictureURL.replace('{MODEL}', node.image_name.replace(/[^a-z0-9\-]/gi, '_'));
-    }
-    if (node.model) {
-      return config.devicePictureURL.replace('{MODEL}',
-        node.model.replace(/[^a-z0-9\-]/gi, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').toLowerCase());
-    }
-    return null;
+    const name = (node.image_name || node.model || '').toLowerCase()
+      .replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|-+$/g, '');
+    return name ? config.devicePictureURL.replace('{MODEL}', name) : null;
   }
 
   // ────────────────────── Grafana Charts via raw data + uPlot ──────────────────────

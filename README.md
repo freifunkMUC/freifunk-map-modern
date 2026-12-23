@@ -133,7 +133,7 @@ See `config.federation.json` for a ready-to-use federation config.
 | `tileLayers` | array | | Map tile layer definitions |
 | `domainNames` | object | | Domain key → display name |
 | `links` | array | | Header navigation links |
-| `devicePictureURL` | string | | Device image URL template with `{MODEL}` |
+| `devicePictureURL` | string | | Device image URL template; `{MODEL}` is the image name or model, lower-case with hyphens |
 | `eolInfoURL` | string | | Link for end-of-life device warnings |
 
 *\* Not required when `federation: true`*

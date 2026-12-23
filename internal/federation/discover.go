@@ -287,7 +287,7 @@ func ResolveBestSources(client *http.Client, communities []Community, maxConcurr
 	}
 
 	// Shared probe client with generous timeout and connection pooling
-	probeClient := httpclient.New(8*time.Second, &http.Transport{
+	probeClient := httpclient.NewPublic(8*time.Second, &http.Transport{
 		MaxIdleConns:        200,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,

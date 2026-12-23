@@ -253,6 +253,10 @@ func handleClientConfig(cfg *config.Config) http.HandlerFunc {
 
 func handleNodeMetrics(cfg *config.Config, fedStore *federation.Store) http.HandlerFunc {
 	client := httpclient.New(15*time.Second, nil)
+	if fedStore != nil {
+		// Grafana URLs come from the community directory.
+		client = httpclient.NewPublic(15*time.Second, nil)
+	}
 
 	queries := map[string]string{
 		"clients":         `SELECT round(mean("clients.total")) FROM "node" WHERE ("nodeid" =~ /^%s$/) AND time >= now() - %s GROUP BY time(%s) fill(null)`,
@@ -353,7 +357,7 @@ func handleNodeMetrics(cfg *config.Config, fedStore *federation.Store) http.Hand
 			dsURL := fmt.Sprintf("%s/api/datasources/proxy/%d/query?db=%s&q=%s&epoch=s",
 				grafanaURL, dsID, url.QueryEscape(dbName), url.QueryEscape(influxQuery))
 
-			if !urlcheck.IsSafeURL(dsURL) {
+			if fedStore != nil && !urlcheck.IsSafeURL(dsURL) {
 				continue
 			}
 

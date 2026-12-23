@@ -80,6 +80,7 @@
     // Header links
     const linksEl = document.getElementById('header-links');
     (config.links || []).forEach(l => {
+      if (!safeURL(l.href) && !/^mailto:/i.test(l.href)) return;
       const a = document.createElement('a');
       a.href = l.href;
       a.target = '_blank';
@@ -441,7 +442,7 @@
       const hasPos = n.lat != null && n.lng != null;
       const age = Math.floor((now - new Date(n.firstseen).getTime()) / 86400000);
       const ageStr = age === 0 ? 'today' : age + 'd ago';
-      html += `<div class="node-list-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))})" style="font-size:12px">
+      html += `<div class="node-list-item" data-action="node" data-value="${esc(n.node_id)}" style="font-size:12px">
         <span class="node-status online" style="width:8px;height:8px;flex-shrink:0"></span>
         ${hasPos ? '<span style="font-size:10px;flex-shrink:0">🌍</span>' : '<span style="width:14px;flex-shrink:0"></span>'}
         <span class="hostname">${esc(n.hostname)}</span>
@@ -621,7 +622,7 @@
     // False once another node was clicked or the panel was closed
     const isCurrent = () => request === detailRequest && selectedNodeId === nodeId;
     try {
-      const detail = await fetchJSON('/api/nodes/' + nodeId);
+      const detail = await fetchJSON('/api/nodes/' + encodeURIComponent(nodeId));
       if (!isCurrent()) return;
       if (!detail.hostname) detail.hostname = nodeId;
       renderNodeDetail(detail);
@@ -702,7 +703,7 @@
     let html = nodeHeader(node);
 
     if (devicePicUrl) {
-      html += `<img class="device-image" src="${devicePicUrl}" onerror="this.style.display='none'" alt="${esc(node.model || '')}">`;
+      html += `<img class="device-image" src="${esc(devicePicUrl)}" alt="${esc(node.model || '')}">`;
     }
 
     // Device deprecation/EOL warnings
@@ -717,12 +718,12 @@
     html += detailRow('Status', node.is_online ? '🟢 Online' : '🔴 Offline');
     if (node.model) html += detailRow('Model', node.model);
     if (node.firmware) html += detailRow('Firmware', `${node.fw_base || ''} ${node.firmware}`);
-    if (node.domain_name || node.domain) html += detailRowHTML('Domain', `<a href="#" onclick="window.FFMap.filterByDomain(${escAttr(JSON.stringify(node.domain ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.domain_name || node.domain)}</a>`);
+    if (node.domain_name || node.domain) html += detailRowHTML('Domain', `<a href="#" data-action="domain" data-value="${esc(node.domain)}" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.domain_name || node.domain)}</a>`);
     if (node.communities && node.communities.length > 0) {
-      const commLinks = node.communities.map(c => `<a href="#" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(c ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(c)}</a>`).join(', ');
+      const commLinks = node.communities.map(c => `<a href="#" data-action="community" data-value="${esc(c)}" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(c)}</a>`).join(', ');
       html += detailRowHTML('Community', commLinks);
     } else if (node.community) {
-      html += detailRowHTML('Community', `<a href="#" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(node.community ?? ''))});return false" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.community)}</a>`);
+      html += detailRowHTML('Community', `<a href="#" data-action="community" data-value="${esc(node.community)}" style="color:var(--accent);cursor:pointer;text-decoration:none">${esc(node.community)}</a>`);
     }
     if (node.owner) html += detailRow('Owner', node.owner);
     html += detailRow('MAC', node.mac);
@@ -770,7 +771,7 @@
         const dist = nb.distance > 0 ? ` · ${formatDistance(nb.distance)}` : '';
         const tq = nb.tq > 0 ? ` · TQ ${(nb.tq * 100).toFixed(0)}%` : '';
         const clients = nb.clients > 0 ? `<span style="color:var(--fg-muted);font-size:12px" title="Clients on this node">👤 ${nb.clients}</span>` : '';
-        html += `<li class="neighbour-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(nb.node_id ?? ''))})">
+        html += `<li class="neighbour-item" data-action="node" data-value="${esc(nb.node_id)}">
           <span class="node-status ${nb.is_online ? 'online' : 'offline'}" style="width:8px;height:8px"></span>
           <span>${esc(nb.hostname || nb.node_id)}</span>
           <span style="color:var(--fg-muted);font-size:12px;margin-left:auto">${clients}${clients && (nb.link_type || tq || dist) ? ' · ' : ''}${esc(nb.link_type || '')}${tq}${dist}</span>
@@ -780,7 +781,7 @@
     }
 
     // Grafana charts via our proxy (works in both single and federation mode)
-    const grafanaLink = getGrafanaDashboardLink(node.node_id);
+    const grafanaLink = safeURL(getGrafanaDashboardLink(node.node_id));
 
     // Charts placeholder — loadGrafanaCharts will fill or hide
     if (node.is_online) {
@@ -794,10 +795,11 @@
       </div>`;
     }
     if (grafanaLink) {
-      html += `<a href="${grafanaLink}" target="_blank" class="grafana-link" id="grafana-link">📊 View in Grafana</a>`;
+      html += `<a href="${esc(grafanaLink)}" target="_blank" class="grafana-link" id="grafana-link">📊 View in Grafana</a>`;
     }
 
     el.innerHTML = html;
+    el.querySelector('.device-image')?.addEventListener('error', e => { e.target.style.display = 'none'; });
 
     if (node.is_online) {
       loadGrafanaCharts(node.node_id, grafanaLink, '24h');
@@ -840,7 +842,7 @@
       const community = communities.find(c => c.key === ck);
       if (!community) continue;
       if (community.dashboard_url) {
-        return community.dashboard_url.replace(/\{NODE_ID\}/g, grafanaNodeId);
+        return community.dashboard_url.replace(/\{NODE_ID\}/g, () => encodeURIComponent(grafanaNodeId));
       }
       if (community.grafana_url) {
         return community.grafana_url;
@@ -894,7 +896,8 @@
     if (!model) return null;
     // Check exact match first, then prefix match
     if (EOL_DEVICES.has(model)) {
-      const eolLink = config.eolInfoURL ? ` <a href="${esc(config.eolInfoURL)}" target="_blank">More info</a>` : '';
+      const eolURL = safeURL(config.eolInfoURL);
+      const eolLink = eolURL ? ` <a href="${esc(eolURL)}" target="_blank">More info</a>` : '';
       return { level: 'eol', text: `⛔ This device is end-of-life and no longer receives security updates.${eolLink}` };
     }
     if (DEPRECATED_DEVICES.has(model)) {
@@ -947,7 +950,7 @@
       container.innerHTML = `<h4 style="margin:0 0 4px;font-size:13px;color:var(--fg-muted)">${chart.title}</h4><div style="color:var(--fg-muted);font-size:12px">Loading...</div>`;
 
       try {
-        const data = await fetchJSON(`/api/metrics/${nodeId}?metric=${chart.metric}&duration=${duration}`);
+        const data = await fetchJSON(`/api/metrics/${encodeURIComponent(nodeId)}?metric=${chart.metric}&duration=${duration}`);
         if (!data || !data.length || !data[0].times || !data[0].times.length) {
           container.innerHTML = `<h4 style="margin:0 0 4px;font-size:13px;color:var(--fg-muted)">${chart.title}</h4><span style="color:var(--fg-muted);font-size:12px">No data</span>`;
           continue;
@@ -1496,7 +1499,7 @@
         const cs = commStats[name] || { nodes: 0, online: 0, clients: 0 };
         const ratio = cs.online > 0 ? (cs.clients / cs.online).toFixed(1) : '0';
         const key = nameToKey[name] || '';
-        html += `<div style="padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="window.FFMap.filterByCommunity(${escAttr(JSON.stringify(key ?? ''))})">
+        html += `<div style="padding:4px 0;border-bottom:1px solid var(--border);cursor:pointer" data-action="community" data-value="${esc(key)}">
           <div style="font-size:13px;color:var(--accent)">${esc(name)}</div>
           <div style="font-size:11px;color:var(--fg-muted)">${cs.online}/${cs.nodes} nodes · ${cs.clients} clients · <strong style="color:var(--fg)">${ratio}</strong> c/n</div>
         </div>`;
@@ -1515,7 +1518,7 @@
         html += `<div class="stat-card"><h3>${title} (${sorted.length})</h3>`;
         sorted.slice(0, limit).forEach(([k, v]) => {
           if (title === 'Domains') {
-            html += `<div class="stat-row" style="cursor:pointer" onclick="window.FFMap.filterByDomain(${escAttr(JSON.stringify(k ?? ''))})"><span class="label" style="color:var(--accent)">${esc(k)}</span><span class="value">${v}</span></div>`;
+            html += `<div class="stat-row" style="cursor:pointer" data-action="domain" data-value="${esc(k)}"><span class="label" style="color:var(--accent)">${esc(k)}</span><span class="value">${v}</span></div>`;
           } else {
             html += `<div class="stat-row"><span class="label">${esc(k)}</span><span class="value">${v}</span></div>`;
           }
@@ -1567,11 +1570,11 @@
       const linkCount = n.neighbours?.length || 0;
       const uptimeStr = (n.is_online && n.uptime && n.uptime !== '0001-01-01T00:00:00+0000') ? formatUptime(n.uptime) : '';
       const hasPos = (n.lat != null && n.lng != null);
-      html += `<div class="node-list-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))})">
+      html += `<div class="node-list-item" data-action="node" data-value="${esc(n.node_id)}">
         <span class="node-status ${n.is_online ? 'online' : 'offline'}" style="width:8px;height:8px;flex-shrink:0"></span>
         ${hasPos ? '<span title="Has location" style="font-size:10px;flex-shrink:0">🌍</span>' : '<span style="width:14px;flex-shrink:0"></span>'}
         <span class="hostname">${esc(n.hostname)}</span>
-        <span class="list-meta">${n.clients > 0 ? n.clients + '👤 ' : ''}${linkCount > 0 ? linkCount + '🔗 ' : ''}${uptimeStr}</span>
+        <span class="list-meta">${n.clients > 0 ? n.clients + '👤 ' : ''}${linkCount > 0 ? linkCount + '🔗 ' : ''}${esc(uptimeStr)}</span>
       </div>`;
     });
     el.innerHTML = html;
@@ -1589,7 +1592,7 @@
       ).slice(0, 10);
       if (!matches.length) { results.classList.add('hidden'); return; }
       results.innerHTML = matches.map(n =>
-        `<div class="search-item" onclick="window.FFMap.selectNode(${escAttr(JSON.stringify(n.node_id ?? ''))});document.getElementById('search-results').classList.add('hidden')">
+        `<div class="search-item" data-action="node" data-value="${esc(n.node_id)}">
           <span class="node-status ${n.is_online ? 'online' : 'offline'}" style="width:8px;height:8px"></span>
           ${esc(n.hostname)}
         </div>`
@@ -1664,8 +1667,29 @@
 
   // ────────────────────── Helpers ──────────────────────
   async function fetchJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
-  function esc(s) { if (!s) return ''; const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
-  function escAttr(s) { return esc(s).replace(/'/g, '&#39;').replace(/"/g, '&quot;'); }
+  // Safe in text and in quoted attribute values.
+  const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  function esc(s) { if (!s) return ''; return String(s).replace(/[&<>"']/g, c => ENTITIES[c]); }
+  // Returns the URL only if it is http(s) (absolute or relative to this page), else ''.
+  function safeURL(u) {
+    if (!u) return '';
+    try { return ['http:', 'https:'].includes(new URL(u, window.location.href).protocol) ? u : ''; } catch { return ''; }
+  }
+  // Clicks on generated markup are dispatched by data attributes (no inline handlers, see the CSP).
+  function onActionClick(e) {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    e.preventDefault();
+    const { action, value } = el.dataset;
+    if (action === 'node') {
+      selectNode(value);
+      if (el.classList.contains('search-item')) document.getElementById('search-results').classList.add('hidden');
+    } else if (action === 'community') {
+      filterByCommunity(value);
+    } else if (action === 'domain') {
+      filterByDomain(value);
+    }
+  }
   function detailRow(l, v) { return `<dt>${esc(l)}</dt><dd>${v != null && v !== '' ? esc(String(v)) : '-'}</dd>`; }
   function detailRowHTML(l, v) { return `<dt>${esc(l)}</dt><dd>${v || '-'}</dd>`; }
   function progressBar(v) {
@@ -1680,5 +1704,6 @@
 
   // ────────────────────── Public API ──────────────────────
   window.FFMap = { selectNode, filterByCommunity, filterByDomain, clearAllFilters };
+  document.addEventListener('click', onActionClick);
   document.addEventListener('DOMContentLoaded', init);
 })();

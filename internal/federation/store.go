@@ -41,7 +41,7 @@ type Store struct {
 func NewStore(cfg *config.Config) *Store {
 	return &Store{
 		Store:        store.New(cfg),
-		client:       httpclient.New(30*time.Second, nil),
+		client:       httpclient.NewPublic(30*time.Second, nil),
 		grafanaCache: make(GrafanaCache),
 		nodeCommMap:  make(map[string][]string),
 		status:       make(map[string]sourceStatus),

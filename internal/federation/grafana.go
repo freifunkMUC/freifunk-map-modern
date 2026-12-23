@@ -218,7 +218,7 @@ func discoverGrafanaForSource(client *http.Client, src CommunitySource) GrafanaI
 		}
 	}
 
-	probeClient := httpclient.New(8*time.Second, nil)
+	probeClient := httpclient.NewPublic(8*time.Second, nil)
 	deadHosts := make(map[string]bool)
 
 	isHostDead := func(rawURL string) bool {
@@ -477,7 +477,7 @@ func deepScanForGrafana(v interface{}) string {
 }
 
 func discoverDatasource(client *http.Client, info GrafanaInfo) GrafanaInfo {
-	probeClient := httpclient.New(8*time.Second, nil)
+	probeClient := httpclient.NewPublic(8*time.Second, nil)
 	dsURL := strings.TrimSuffix(info.BaseURL, "/") + "/api/datasources"
 
 	req, err := http.NewRequest("GET", dsURL, nil)
